@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#173b37">
+  <title>Inventario de carpas de grupo</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="Inicio">
+        <span class="brand-mark">↗</span>
+        <span><strong>refugio</strong><small>CONTROL DE EQUIPO</small></span>
+      </a>
+      <div class="sidebar-foot">
+        <span class="status-dot"></span>
+        <span>Datos guardados localmente</span>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div class="breadcrumb">Inventario <span>/</span> <b>Carpas</b></div>
+      </header>
+
+      <section class="page-heading">
+        <div>
+          <h1>INVENTARIO DE CARPAS DE GRUPO</h1>
+          <p class="subheading">Herramienta para llevar un control de carpas. Se pueden cargar manualmente o importarlas desde un Excel.</p>
+        </div>
+        <img class="heading-logo" src="{{ url_for('static', filename='images/grupo-scout-transito-san-jose.png') }}" alt="Grupo Scout Tránsito de San José">
+      </section>
+
+      <section class="stats-grid" aria-label="Resumen del inventario">
+        <article class="stat-card">
+          <span class="stat-icon tent-icon">⌂</span>
+          <div><span class="stat-label">Total de carpas</span><strong id="totalCount">0</strong></div>
+          <span class="stat-caption">en inventario</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-icon alert-icon">!</span>
+          <div><span class="stat-label">Con faltantes</span><strong id="missingCount">0</strong></div>
+          <span class="stat-caption">requieren atención</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-icon note-icon">≡</span>
+          <div><span class="stat-label">Con observaciones</span><strong id="notesCount">0</strong></div>
+          <span class="stat-caption">en su revisión</span>
+        </article>
+      </section>
+
+      <section class="inventory-section">
+        <div class="section-top">
+          <div>
+            <h2>Tu inventario</h2>
+            <p id="resultsSummary">Carpas registradas</p>
+          </div>
+          <div class="toolbar">
+            <label class="search-box">
+              <span aria-hidden="true">⌕</span>
+              <input id="searchInput" type="search" placeholder="Buscar carpa, rama, color..." autocomplete="off">
+              <kbd>Ctrl K</kbd>
+            </label>
+            <button class="button button-outline" id="importButton"><span>⇧</span> Importar Excel</button>
+            <a class="button button-outline export-button" href="/export.xlsx"><span>⇩</span> Exportar</a>
+            <button class="button button-primary" id="newCarpaButton"><span>＋</span> Nueva carpa</button>
+          </div>
+        </div>
+        <input id="excelFile" class="visually-hidden" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+        <div id="importMessage" class="message" role="status" hidden></div>
+        <div id="carpaGrid" class="carpa-grid" aria-live="polite"></div>
+      </section>
+      <footer class="page-footer">Hecho para cuidar cada detalle antes de salir. <span>✳</span></footer>
+    </main>
+  </div>
+
+  <dialog id="carpaDialog" class="dialog">
+    <form id="carpaForm" enctype="multipart/form-data">
+      <div class="dialog-heading">
+        <div><p class="eyebrow">NUEVO REGISTRO</p><h2>Nueva carpa</h2></div>
+        <button type="button" class="close-button" data-close="carpaDialog" aria-label="Cerrar">×</button>
+      </div>
+      <div class="form-grid">
+        <label class="field field-wide">Título<input name="title" placeholder="Escribe el nombre que quieras" required></label>
+        <label class="field">Cantidad de personas<input name="people" type="number" min="0" value="0"></label>
+        <label class="field">Estacas totales esperadas<input name="stakes" type="number" min="0" value="0"></label>
+        <label class="field">Fecha de primera revisión<input name="review_date" type="date"></label>
+        <label class="field">Responsable<input name="responsible" placeholder="Nombre"></label>
+        <label class="field">Estacas que tiene<input name="review_stakes_has" type="number" min="0" placeholder="Cantidad actual"></label>
+        <label class="field field-wide">Descripción<textarea name="description" rows="2" placeholder="Detalles generales de la carpa..."></textarea></label>
+        <label class="field field-wide">Observaciones iniciales<textarea name="observations" rows="3" placeholder="Estado, faltantes o notas..."></textarea></label>
+        <label class="field field-wide upload-field">Fotos <input name="photos" type="file" accept="image/*" multiple><span class="field-hint">Puedes seleccionar varias imágenes.</span></label>
+      </div>
+      <div class="dialog-footer"><button type="button" class="button button-quiet" data-close="carpaDialog">Cancelar</button><button class="button button-primary" type="submit">Guardar carpa</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="reviewDialog" class="dialog dialog-narrow">
+    <form id="reviewForm">
+      <div class="dialog-heading">
+        <div><p class="eyebrow">ACTUALIZAR INVENTARIO</p><h2>Registrar revisión</h2></div>
+        <button type="button" class="close-button" data-close="reviewDialog" aria-label="Cerrar">×</button>
+      </div>
+      <div class="form-grid">
+        <label class="field">Fecha<input name="date" type="date" required></label>
+        <label class="field">Responsable<input name="responsible" placeholder="Nombre"></label>
+        <label class="field field-wide">Estacas que tiene<input name="stakes_has" type="number" min="0" placeholder="Cantidad actual" required><span id="reviewExpected" class="field-hint"></span></label>
+        <label class="field field-wide">Observaciones<textarea name="observations" rows="3" placeholder="Novedades de esta revisión..."></textarea></label>
+      </div>
+      <div class="dialog-footer"><button type="button" class="button button-quiet" data-close="reviewDialog">Cancelar</button><button class="button button-primary" type="submit">Guardar revisión</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="titleDialog" class="dialog dialog-narrow">
+    <form id="titleForm">
+      <div class="dialog-heading">
+        <div><p class="eyebrow">EDITAR REGISTRO</p><h2>Cambiar título</h2></div>
+        <button type="button" class="close-button" data-close="titleDialog" aria-label="Cerrar">×</button>
+      </div>
+      <label class="field">Título de la carpa<input name="title" required maxlength="120"></label>
+      <div class="dialog-footer"><button type="button" class="button button-quiet" data-close="titleDialog">Cancelar</button><button class="button button-primary" type="submit">Guardar título</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="generalDialog" class="dialog dialog-narrow">
+    <form id="generalForm">
+      <div class="dialog-heading">
+        <div><p class="eyebrow">EDITAR REGISTRO</p><h2>Datos generales</h2></div>
+        <button type="button" class="close-button" data-close="generalDialog" aria-label="Cerrar">×</button>
+      </div>
+      <div class="form-grid">
+        <label class="field">Cantidad de personas<input name="people" type="number" min="0" required></label>
+        <label class="field">Estacas totales esperadas<input name="stakes" type="number" min="0" required></label>
+        <label class="field field-wide">Descripción<textarea name="description" rows="3"></textarea></label>
+      </div>
+      <div class="dialog-footer"><button type="button" class="button button-quiet" data-close="generalDialog">Cancelar</button><button class="button button-primary" type="submit">Guardar datos</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="deleteDialog" class="dialog dialog-narrow">
+    <form id="deleteForm">
+      <div class="dialog-heading">
+        <div><p class="eyebrow">ELIMINAR REGISTRO</p><h2 id="deleteHeading">¿Eliminar carpa?</h2></div>
+        <button type="button" class="close-button" data-close="deleteDialog" aria-label="Cerrar">×</button>
+      </div>
+      <div id="deleteFirstStep" class="dialog-footer">
+        <button type="button" class="button button-quiet" data-close="deleteDialog">Cancelar</button>
+        <button type="button" class="button button-danger" id="continueDelete">Continuar</button>
+      </div>
+      <div id="deleteSecondStep" hidden>
+        <label class="delete-confirm-label"><input id="deleteConfirmation" type="checkbox"> Confirmo que quiero eliminar esta carpa y todos sus datos.</label>
+        <div class="dialog-footer">
+          <button type="button" class="button button-quiet" id="backDelete">Volver</button>
+          <button class="button button-danger" id="confirmDelete" type="submit" disabled>Eliminar definitivamente</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="markerDialog" class="dialog dialog-narrow">
+    <form id="markerForm">
+      <div class="dialog-heading">
+        <div><p class="eyebrow">NOTA SOBRE LA FOTO</p><h2 id="markerHeading">Nuevo marcador</h2></div>
+        <button type="button" class="close-button" data-close="markerDialog" aria-label="Cerrar">×</button>
+      </div>
+      <label class="field">Descripción<textarea name="description" rows="4" placeholder="Ej. Costura abierta junto al cierre..." required></textarea></label>
+      <div class="dialog-footer marker-footer"><button type="button" class="button button-danger" id="deleteMarker" hidden>Borrar</button><span class="footer-spacer"></span><button type="button" class="button button-quiet" data-close="markerDialog">Cancelar</button><button class="button button-primary" type="submit">Guardar punto</button></div>
+    </form>
+  </dialog>
+
+  <section id="detailPanel" class="detail-panel" aria-label="Detalle de carpa" hidden>
+    <div class="detail-backdrop" id="detailBackdrop"></div>
+    <article class="detail-drawer">
+      <button class="close-button detail-close" id="closeDetail" aria-label="Cerrar detalle">×</button>
+      <div id="detailContent"></div>
+    </article>
+  </section>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+</body>
+</html>
