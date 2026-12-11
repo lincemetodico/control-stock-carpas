@@ -23,17 +23,22 @@ Aplicación local en Flask para importar el inventario desde Excel, extraer las 
 
 El inventario y los cambios se guardan en `data/carpas_db.json`; las imágenes quedan en `static/uploads/carpas/`. Usa **Exportar** para descargar un Excel con una hoja por carpa, datos generales, fotos embebidas en la zona superior y encabezados de revisión. No incluye las filas del historial ni los marcadores.
 
-## Publicar una versión protegida en Render
+## Publicar gratis con una URL estable
 
-El repositorio incluye `render.yaml` para crear un servicio Flask con almacenamiento persistente. El servicio pide una contraseña de acceso y guarda allí las carpas y las fotos que se carguen en la versión publicada.
+La configuración usa Render Free para la aplicación y Supabase Free para conservar el inventario y las fotos fuera del sistema de archivos temporal de Render. La URL `onrender.com` permanece asociada al servicio, pero Render lo duerme tras 15 minutos sin tráfico y puede tardar alrededor de un minuto en despertar. Supabase Free puede pausar el proyecto después de una semana de inactividad y tiene límites de uso. No es un servicio con garantía de disponibilidad; no agregues una tarjeta ni cambies a un plan pago si quieres mantener el costo en cero.
 
-1. Sube el código a GitHub.
-2. En Render, crea un **Blueprint** y conecta este repositorio. Render leerá `render.yaml`.
-3. Cuando lo solicite, define una contraseña larga y única (al menos 16 caracteres) para `APP_PASSWORD`. `SECRET_KEY` se genera automáticamente.
-4. Revisa y confirma el plan y el disco persistente de 1 GB; Render cobra por los servicios con disco persistente según el plan vigente.
-5. Espera el despliegue y abre la URL `onrender.com` que Render asigne. Comparte la URL y la contraseña solo con quienes deban administrar el inventario.
+1. Sube este proyecto a GitHub sin incluir `data/carpas_db.json` ni `static/uploads/carpas/`; esos datos locales están excluidos por `.gitignore`.
+2. Crea un proyecto gratuito en Supabase. En **SQL Editor**, ejecuta el contenido de [`supabase/schema.sql`](supabase/schema.sql).
+3. En **Storage**, crea un bucket privado llamado `carpa-photos`. No se necesitan políticas públicas: Flask usa la clave de servidor y sirve las fotos detrás del inicio de sesión.
+4. En la configuración/API del proyecto Supabase, copia la URL del proyecto y una clave secreta de servidor (`service_role`/secret). No publiques esa clave ni la pongas en el código o en GitHub.
+5. En Render, crea un **Blueprint** desde este repositorio. El [`render.yaml`](render.yaml) especifica el plan **Free**, no crea disco y solicita `APP_PASSWORD`, `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`. Completa estos valores en Render; utiliza una contraseña única de al menos 16 caracteres. `SECRET_KEY` se genera automáticamente. No selecciones ningún plan pago ni disco.
+6. Espera el despliegue y abre la URL `onrender.com` asignada. Comparte la URL y la contraseña solo con quienes deban administrar el inventario.
 
-La versión publicada comienza vacía: la base y las fotos que ya existen en el dispositivo no se copian ni se suben al repositorio. Los datos cargados después en Render se guardan en su disco persistente, separados del inventario local. En local, inicia `python app.py` y abre <http://127.0.0.1:5000>.
+La versión publicada empieza vacía: no se transfieren la base ni las fotos de este dispositivo. El inventario local continúa guardándose en `data/carpas_db.json` y `static/uploads/carpas/`; los datos agregados a la URL pública se guardan en Supabase.
+
+Render Free ofrece horas y ancho de banda limitados; si se agotan y no hay método de pago, puede suspender el servicio hasta el siguiente período. Supabase Free incluye cuotas limitadas (entre ellas 500 MB de base de datos y 1 GB de archivos) y puede pausar proyectos inactivos. Revisa los paneles de uso y conserva copias exportadas de los datos importantes.
+
+En local, inicia `python app.py` y abre <http://127.0.0.1:5000>.
 
 Al importar, cada hoja se agrega como una carpa nueva, aunque el nombre coincida con uno ya registrado. La aplicación asigna IDs internos únicos y conserva todos los registros anteriores. La primera imagen apta de la hoja se selecciona automáticamente como portada; la ilustración técnica repetida en las hojas no se usa como portada y, si es la única imagen, el espacio queda vacío.
 

@@ -2,6 +2,7 @@ import hmac
 import json
 import hashlib
 import io
+import mimetypes
 import os
 import posixpath
 import re
@@ -31,6 +32,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 from PIL import Image as PillowImage, UnidentifiedImageError
+from supabase import create_client
 from waitress import serve
 from werkzeug.utils import secure_filename
 
@@ -46,15 +48,26 @@ MAX_PHOTO_BYTES = 12 * 1024 * 1024
 APP_PASSWORD = os.environ.get("APP_PASSWORD")
 APP_ENV = os.environ.get("APP_ENV", "development").lower()
 SECRET_KEY = os.environ.get("SECRET_KEY")
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
+SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+SUPABASE_BUCKET = os.environ.get("SUPABASE_BUCKET", "carpa-photos").strip()
 AUTH_ENABLED = bool(APP_PASSWORD)
 IS_PRODUCTION = APP_ENV == "production"
 
+if bool(SUPABASE_URL) != bool(SUPABASE_SERVICE_ROLE_KEY):
+    raise RuntimeError("Configura SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY juntos.")
 if IS_PRODUCTION and not APP_PASSWORD:
     raise RuntimeError("Configura APP_PASSWORD para habilitar el acceso protegido.")
 if IS_PRODUCTION and len(APP_PASSWORD) < 16:
     raise RuntimeError("APP_PASSWORD debe tener al menos 16 caracteres.")
 if IS_PRODUCTION and not SECRET_KEY:
     raise RuntimeError("Configura SECRET_KEY para proteger las sesiones.")
+if IS_PRODUCTION and not SUPABASE_URL:
+    raise RuntimeError("Configura Supabase para conservar los datos en el alojamiento gratuito.")
+
+SUPABASE_CLIENT = (
+    create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY) if SUPABASE_URL else None
+)
 
 ALLOWED_PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
 IMAGE_EXTENSIONS = {
@@ -105,6 +118,19 @@ def require_authentication():
 
 
 def load_data():
+    if SUPABASE_CLIENT:
+        response = (
+            SUPABASE_CLIENT.table("carpa_inventory")
+            .select("data")
+            .eq("id", 1)
+            .limit(1)
+            .execute()
+        )
+        rows = response.data
+        value = rows[0]["data"] if rows else []
+        if not isinstance(value, list):
+            raise ValueError("La base remota no contiene una lista de carpas.")
+        return value
     if not DB_PATH.exists():
         return []
     with DB_PATH.open("r", encoding="utf-8") as file:
@@ -115,6 +141,11 @@ def load_data():
 
 
 def save_data(carpas):
+    if SUPABASE_CLIENT:
+        SUPABASE_CLIENT.table("carpa_inventory").upsert(
+            {"id": 1, "data": carpas}
+        ).execute()
+        return
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     temporary_path = DB_PATH.with_suffix(".tmp")
     with temporary_path.open("w", encoding="utf-8") as file:
@@ -470,6 +501,27 @@ def is_excluded_cover_image(image_bytes):
     return image_hash == EXCLUDED_COVER_IMAGE_PIXEL_SHA256
 
 
+def photo_storage_path(carpa_id, photo_url):
+    photo_path = urlparse(photo_url or "").path
+    expected_prefix = "/static/uploads/carpas/{}/".format(carpa_id)
+    if not photo_path.startswith(expected_prefix):
+        return None
+    filename = posixpath.basename(photo_path)
+    if not filename or filename in {".", ".."}:
+        return None
+    return "{}/{}".format(carpa_id, filename)
+
+
+def remove_photo(carpa_id, photo_url):
+    storage_path = photo_storage_path(carpa_id, photo_url)
+    if not storage_path:
+        return
+    if SUPABASE_CLIENT:
+        SUPABASE_CLIENT.storage.from_(SUPABASE_BUCKET).remove([storage_path])
+    else:
+        (UPLOAD_DIR / carpa_id / Path(storage_path).name).unlink(missing_ok=True)
+
+
 def save_photo(carpa_id, filename, content, source="upload"):
     extension = Path(filename or "").suffix.lower()
     if extension not in ALLOWED_PHOTO_EXTENSIONS:
@@ -488,10 +540,21 @@ def save_photo(carpa_id, filename, content, source="upload"):
     if not extension:
         raise ValueError("El formato real de la imagen no es compatible.")
     safe_name = secure_filename(Path(filename).stem)[:48] or "foto"
-    folder = UPLOAD_DIR / carpa_id
-    folder.mkdir(parents=True, exist_ok=True)
     stored_name = "{}-{}{}".format(safe_name, uuid.uuid4().hex[:8], extension)
-    (folder / stored_name).write_bytes(content)
+    storage_path = "{}/{}".format(carpa_id, stored_name)
+    if SUPABASE_CLIENT:
+        SUPABASE_CLIENT.storage.from_(SUPABASE_BUCKET).upload(
+            path=storage_path,
+            file=content,
+            file_options={
+                "content-type": mimetypes.guess_type(stored_name)[0] or "application/octet-stream",
+                "upsert": "false",
+            },
+        )
+    else:
+        folder = UPLOAD_DIR / carpa_id
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / stored_name).write_bytes(content)
     return {
         "name": Path(filename).name,
         "url": "/static/uploads/carpas/{}/{}".format(carpa_id, stored_name),
@@ -545,7 +608,7 @@ def index():
     return render_template(
         "index.html",
         auth_enabled=AUTH_ENABLED,
-        storage_label="Datos guardados en el alojamiento" if IS_PRODUCTION
+        storage_label="Datos guardados en Supabase" if SUPABASE_CLIENT
         else "Datos guardados localmente",
     )
 
@@ -597,6 +660,13 @@ def logout():
 
 @app.get("/static/uploads/carpas/<path:filename>")
 def uploaded_photo(filename):
+    if SUPABASE_CLIENT:
+        parts = filename.split("/")
+        if len(parts) != 2 or any(part in {"", ".", ".."} for part in parts):
+            return jsonify(error="No se encontró la foto solicitada."), 404
+        content = SUPABASE_CLIENT.storage.from_(SUPABASE_BUCKET).download(filename)
+        mimetype = mimetypes.guess_type(parts[-1])[0] or "application/octet-stream"
+        return send_file(io.BytesIO(content), mimetype=mimetype, download_name=parts[-1])
     return send_from_directory(UPLOAD_DIR, filename)
 
 
@@ -635,15 +705,19 @@ def delete_carpa(carpa_id):
             return jsonify(error="La ubicación de una foto de esta carpa no es válida."), 400
         photo_paths.add(photo_path)
 
-    save_data([item for item in carpas if item["id"] != carpa_id])
-
     failed_photos = []
-    for photo_path in photo_paths:
-        try:
-            if photo_path.is_file() or photo_path.is_symlink():
-                photo_path.unlink()
-        except OSError:
-            failed_photos.append(photo_path.name)
+    if SUPABASE_CLIENT and photo_paths:
+        SUPABASE_CLIENT.storage.from_(SUPABASE_BUCKET).remove(
+            ["{}/{}".format(carpa_id, path.name) for path in photo_paths]
+        )
+    else:
+        for photo_path in photo_paths:
+            try:
+                if photo_path.is_file() or photo_path.is_symlink():
+                    photo_path.unlink()
+            except OSError:
+                failed_photos.append(photo_path.name)
+    save_data([item for item in carpas if item["id"] != carpa_id])
 
     result = {"message": "La carpa se eliminó correctamente."}
     if failed_photos:
@@ -752,12 +826,14 @@ def create_carpa():
         "cover_photo": None,
         "markers": [],
     }
-    for photo in request.files.getlist("photos"):
-        if photo and photo.filename:
-            try:
+    try:
+        for photo in request.files.getlist("photos"):
+            if photo and photo.filename:
                 carpa["photos"].append(save_photo(carpa_id, photo.filename, photo.read()))
-            except ValueError as error:
-                return jsonify(error=str(error)), 400
+    except ValueError as error:
+        for saved_photo in carpa["photos"]:
+            remove_photo(carpa_id, saved_photo["url"])
+        return jsonify(error=str(error)), 400
     carpas.append(carpa)
     save_data(carpas)
     return jsonify(carpa), 201
@@ -857,9 +933,7 @@ def add_review(carpa_id):
                 )
     except ValueError as error:
         for photo in saved_photos:
-            (UPLOAD_DIR / carpa_id / Path(urlparse(photo["url"]).path).name).unlink(
-                missing_ok=True
-            )
+            remove_photo(carpa_id, photo["url"])
         return jsonify(error=str(error)), 400
     review["photos"] = saved_photos
     carpa.setdefault("reviews", []).append(review)
@@ -949,10 +1023,19 @@ def export_workbook():
             photo_url = urlparse(photo.get("url", "")).path
             if not photo_url.startswith(photo_prefix):
                 continue
-            photo_path = UPLOAD_DIR / carpa.get("id", "") / Path(photo_url).name
-            if not photo_path.is_file():
-                continue
-            image = ExcelImage(str(photo_path))
+            if SUPABASE_CLIENT:
+                storage_path = photo_storage_path(carpa.get("id", ""), photo_url)
+                if not storage_path:
+                    continue
+                image_source = io.BytesIO(
+                    SUPABASE_CLIENT.storage.from_(SUPABASE_BUCKET).download(storage_path)
+                )
+            else:
+                photo_path = UPLOAD_DIR / carpa.get("id", "") / Path(photo_url).name
+                if not photo_path.is_file():
+                    continue
+                image_source = str(photo_path)
+            image = ExcelImage(image_source)
             scale = min(1, 220 / image.width, 170 / image.height)
             image.width = int(image.width * scale)
             image.height = int(image.height * scale)
