@@ -4,3 +4,6 @@ create table if not exists public.carpa_inventory (
 );
 
 alter table public.carpa_inventory enable row level security;
+
+revoke all on table public.carpa_inventory from anon, authenticated;
+grant all on table public.carpa_inventory to service_role;
