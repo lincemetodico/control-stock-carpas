@@ -33,6 +33,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 from PIL import Image as PillowImage, UnidentifiedImageError
 from supabase import create_client
+from storage3.exceptions import StorageApiError
 from waitress import serve
 from werkzeug.utils import secure_filename
 
@@ -522,6 +523,14 @@ def remove_photo(carpa_id, photo_url):
         (UPLOAD_DIR / carpa_id / Path(storage_path).name).unlink(missing_ok=True)
 
 
+def remove_imported_photos(photos):
+    for carpa_id, photo in photos:
+        try:
+            remove_photo(carpa_id, photo["url"])
+        except (OSError, StorageApiError):
+            app.logger.exception("No se pudo limpiar una foto de una importación fallida.")
+
+
 def save_photo(carpa_id, filename, content, source="upload"):
     extension = Path(filename or "").suffix.lower()
     if extension not in ALLOWED_PHOTO_EXTENSIONS:
@@ -760,18 +769,36 @@ def import_workbook():
         images_by_carpa = embedded_images(io.BytesIO(content), sheet_titles, carpa_ids)
     except (KeyError, zipfile.BadZipFile, ElementTree.ParseError) as error:
         return jsonify(error="No se pudieron procesar las imágenes del Excel: {}".format(error)), 400
-    for carpa in new_carpas:
-        cover_photo = None
-        for index, (extension, image_bytes) in enumerate(images_by_carpa.get(carpa["id"], []), start=1):
-            photo = save_photo(
-                carpa["id"], "excel-{}{}".format(index, extension), image_bytes, source="excel"
-            )
-            carpa["photos"].append(photo)
-            if cover_photo is None and not is_excluded_cover_image(image_bytes):
-                cover_photo = photo["url"]
-        carpa["cover_photo"] = cover_photo
+    imported_photos = []
+    try:
+        for carpa in new_carpas:
+            cover_photo = None
+            for index, (extension, image_bytes) in enumerate(
+                images_by_carpa.get(carpa["id"], []), start=1
+            ):
+                photo = save_photo(
+                    carpa["id"],
+                    "excel-{}{}".format(index, extension),
+                    image_bytes,
+                    source="excel",
+                )
+                imported_photos.append((carpa["id"], photo))
+                carpa["photos"].append(photo)
+                if cover_photo is None and not is_excluded_cover_image(image_bytes):
+                    cover_photo = photo["url"]
+            carpa["cover_photo"] = cover_photo
 
-    save_data(existing + new_carpas)
+        save_data(existing + new_carpas)
+    except ValueError as error:
+        remove_imported_photos(imported_photos)
+        return jsonify(error="No se pudo importar el Excel: {}".format(error)), 400
+    except StorageApiError:
+        remove_imported_photos(imported_photos)
+        app.logger.exception("Falló el almacenamiento remoto durante la importación del Excel.")
+        return jsonify(
+            error="No se pudieron guardar las fotos del Excel en Supabase Storage. "
+            "Verifica el bucket y vuelve a intentar."
+        ), 502
     imported_count = len(new_carpas)
     message = (
         "Se agregó 1 carpa nueva."

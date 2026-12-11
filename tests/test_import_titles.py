@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from openpyxl import Workbook
 
@@ -44,6 +45,29 @@ class ImportTitleTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.client.get("/api/carpas").json[0]["title"], "Carpa 12")
+
+    def test_import_reports_embedded_photo_size_limit_without_saving_carpa(self):
+        workbook = Workbook()
+        workbook.active.title = "Carpa 12"
+        file_content = io.BytesIO()
+        workbook.save(file_content)
+        file_content.seek(0)
+        large_photo = b"x" * (carpas_app.MAX_PHOTO_BYTES + 1)
+
+        with patch.object(
+            carpas_app,
+            "embedded_images",
+            return_value={"carpa-12": [(".png", large_photo)]},
+        ):
+            response = self.client.post(
+                "/api/import",
+                data={"file": (file_content, "inventario.xlsx")},
+                content_type="multipart/form-data",
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("12 MB", response.json["error"])
+        self.assertEqual(self.client.get("/api/carpas").json, [])
 
     def test_import_title_only_trims_surrounding_whitespace(self):
         self.assertEqual(carpas_app.normalized_sheet_title("  Carpa 12  "), "Carpa 12")
