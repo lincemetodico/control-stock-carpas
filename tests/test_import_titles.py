@@ -1,7 +1,9 @@
 import io
+import re
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -95,6 +97,36 @@ class ImportTitleTests(unittest.TestCase):
         photo_response = self.client.get(imported_carpa["photos"][0]["url"])
         self.assertEqual(photo_response.status_code, 200)
         photo_response.close()
+
+    def test_import_handles_worksheet_without_dimension_metadata(self):
+        workbook = Workbook()
+        workbook.active.title = "Carpa 12"
+        workbook.active["A1"] = "Rama"
+        workbook.active["A2"] = "Scout"
+        original_file = io.BytesIO()
+        workbook.save(original_file)
+        original_file.seek(0)
+        file_content = io.BytesIO()
+        with zipfile.ZipFile(original_file) as source, zipfile.ZipFile(
+            file_content, "w"
+        ) as target:
+            for name in source.namelist():
+                contents = source.read(name)
+                if name == "xl/worksheets/sheet1.xml":
+                    contents = re.sub(rb"<dimension[^>]*/>", b"", contents)
+                target.writestr(name, contents)
+        file_content.seek(0)
+
+        response = self.client.post(
+            "/api/import",
+            data={"file": (file_content, "inventario.xlsx")},
+            content_type="multipart/form-data",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            self.client.get("/api/carpas").json[0]["general"]["rama"], "Scout"
+        )
 
     def test_import_rejects_a_second_workbook_while_one_is_processing(self):
         with carpas_app.IMPORT_LOCK:

@@ -255,7 +255,7 @@ def label_value(sheet, aliases):
                     if not is_nomenclature_field and is_nomenclature_token(candidate.value):
                         continue
                     return cell_text(candidate.value)
-            if cell.row < sheet.max_row:
+            if sheet.max_row is None or cell.row < sheet.max_row:
                 below = sheet.cell(cell.row + 1, cell.column).value
                 if (below not in (None, "") and normalize_text(below) not in GENERAL_LABELS
                         and (is_nomenclature_field or not is_nomenclature_token(below))):
