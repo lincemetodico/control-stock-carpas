@@ -16,6 +16,7 @@ from flask import Flask, jsonify, render_template, request, send_file
 from openpyxl import Workbook, load_workbook
 from openpyxl.drawing.image import Image as ExcelImage
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 from PIL import Image as PillowImage, UnidentifiedImageError
 from werkzeug.utils import secure_filename
@@ -68,9 +69,6 @@ def is_nomenclature_token(value):
 
 def normalized_sheet_title(value):
     title = str(value or "").strip()
-    match = re.fullmatch(r"carpa(?:\s+iglu)?\s+(\d+)", normalize_text(title))
-    if match:
-        return "Carpa Iglú " + match.group(1)
     return title or "Carpa sin nombre"
 
 
@@ -795,35 +793,21 @@ def export_workbook():
         ):
             sheet.append([label, carpa.get("general", {}).get(key, "")])
         sheet.append(["Descripción", carpa.get("description", "")])
-        sheet.append(["Fotos", ", ".join(photo.get("url", "") for photo in carpa.get("photos", []))])
-        sheet.append(["Foto de portada", carpa.get("cover_photo") or ""])
-        sheet.append([])
+        for _ in range(6):
+            sheet.append([])
         sheet.append(["Revisiones"])
         review_headers = ["Fecha", "Responsable", "Estacas que tiene", "Observaciones"]
         sheet.append(review_headers)
-        for review in carpa.get("reviews", []):
-            if not is_valid_review_date(review.get("date")):
-                continue
-            sheet.append([
-                review.get("date", ""), review.get("responsible", ""),
-                review.get("stakes_has", 0), review.get("observations", ""),
-            ])
-        sheet.append([])
-        sheet.append(["Marcadores de fotos"])
-        sheet.append(["Foto", "X (%)", "Y (%)", "Descripción"])
-        for marker in carpa.get("markers", []):
-            sheet.append([marker.get("photo", ""), marker.get("x", 0), marker.get("y", 0),
-                          marker.get("description", "")])
         for cell in sheet[1]:
             cell.font = Font(bold=True, color="FFFFFF")
             cell.fill = PatternFill("solid", fgColor="173B37")
         for row in sheet.iter_rows():
             for cell in row:
                 cell.alignment = Alignment(vertical="top", wrap_text=True)
-        for column, width in {"A": 28, "B": 28, "C": 24, "D": 48, "L": 38}.items():
+        for column, width in {"A": 28, "B": 28, "C": 24, "D": 28}.items():
             sheet.column_dimensions[column].width = width
-        image_row = 2
         photo_prefix = "/static/uploads/carpas/{}/".format(carpa.get("id", ""))
+        image_index = 0
         for photo in carpa.get("photos", []):
             photo_url = urlparse(photo.get("url", "")).path
             if not photo_url.startswith(photo_prefix):
@@ -832,14 +816,15 @@ def export_workbook():
             if not photo_path.is_file():
                 continue
             image = ExcelImage(str(photo_path))
-            scale = min(1, 260 / image.width, 190 / image.height)
+            scale = min(1, 220 / image.width, 170 / image.height)
             image.width = int(image.width * scale)
             image.height = int(image.height * scale)
-            image.anchor = "L{}".format(image_row)
+            column = get_column_letter(5 + image_index)
+            sheet.column_dimensions[column].width = 32
+            image.anchor = "{}2".format(column)
             sheet.add_image(image)
-            image_row += max(12, int(image.height / 18) + 2)
-        sheet.column_dimensions["L"].width = 38
-        sheet.freeze_panes = "A9"
+            image_index += 1
+        sheet.freeze_panes = "A13"
 
     output = io.BytesIO()
     workbook.save(output)
