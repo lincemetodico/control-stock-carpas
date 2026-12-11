@@ -265,16 +265,26 @@ function showImportMessage(message, error = false) {
 
 async function importFile(file) {
   if (!file) return;
+  const importButton = $("#importButton");
+  const fileInput = $("#excelFile");
   const form = new FormData();
   form.append("file", file);
-  $("#excelFile").value = "";
-  showImportMessage("Procesando hojas e imágenes del Excel...");
+  fileInput.value = "";
+  importButton.disabled = true;
+  fileInput.disabled = true;
+  showImportMessage("Procesando el Excel y sus imágenes. Espera a que termine la importación.");
   try {
     const result = await api("/api/import", { method: "POST", body: form });
     showImportMessage(`${result.message} Se guardaron ${result.photos} imágenes.`);
     await loadCarpas();
   } catch (error) {
-    showImportMessage(error.message, true);
+    const message = error instanceof TypeError
+      ? "Se interrumpió la conexión durante la importación. Espera a que el servicio responda antes de volver a intentarlo."
+      : error.message;
+    showImportMessage(message, true);
+  } finally {
+    importButton.disabled = false;
+    fileInput.disabled = false;
   }
 }
 

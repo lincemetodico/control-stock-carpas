@@ -7,6 +7,7 @@ import os
 import posixpath
 import re
 import secrets
+from threading import Lock
 import unicodedata
 import uuid
 import zipfile
@@ -78,6 +79,7 @@ EXCLUDED_COVER_IMAGE_SIZE = (391, 370)
 EXCLUDED_COVER_IMAGE_PIXEL_SHA256 = "3f683b03e6108ecea2c312d4f7e6abc3fa0a609d910694709179b1afda6b16cd"
 
 app = Flask(__name__)
+IMPORT_LOCK = Lock()
 app.config.update(
     SECRET_KEY=SECRET_KEY or secrets.token_hex(32),
     MAX_CONTENT_LENGTH=MAX_UPLOAD_BYTES,
@@ -439,8 +441,7 @@ def package_path(base_path, target):
     return posixpath.normpath(posixpath.join(posixpath.dirname(base_path), target))
 
 
-def embedded_images(file_bytes, sheet_titles, carpa_ids):
-    found = {carpa_id: [] for carpa_id in carpa_ids}
+def iter_embedded_images(file_bytes, sheet_titles, carpa_ids):
     workbook_ns = {
         "main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
         "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
@@ -489,8 +490,7 @@ def embedded_images(file_bytes, sheet_titles, carpa_ids):
                 extension = Path(image_path).suffix.lower()
                 if extension not in ALLOWED_PHOTO_EXTENSIONS or image_path not in archive.namelist():
                     continue
-                found[carpa_id].append((extension, archive.read(image_path)))
-    return found
+                yield carpa_id, extension, archive.read(image_path)
 
 
 def is_excluded_cover_image(image_bytes):
@@ -739,6 +739,15 @@ def delete_carpa(carpa_id):
 
 @app.post("/api/import")
 def import_workbook():
+    if not IMPORT_LOCK.acquire(blocking=False):
+        return jsonify(error="Ya se está procesando un Excel. Espera a que termine."), 409
+    try:
+        return process_import_workbook()
+    finally:
+        IMPORT_LOCK.release()
+
+
+def process_import_workbook():
     uploaded = request.files.get("file")
     if uploaded is None or not uploaded.filename:
         return jsonify(error="Selecciona un archivo .xlsx para importar."), 400
@@ -748,7 +757,9 @@ def import_workbook():
     if not content:
         return jsonify(error="El archivo seleccionado está vacío."), 400
     try:
-        workbook = load_workbook(filename=io.BytesIO(content), data_only=True)
+        workbook = load_workbook(
+            filename=io.BytesIO(content), data_only=True, read_only=True
+        )
     except (ValueError, zipfile.BadZipFile, KeyError, InvalidFileException) as error:
         return jsonify(error="No se pudo leer el Excel: {}".format(error)), 400
 
@@ -757,38 +768,40 @@ def import_workbook():
     new_carpas = []
     sheet_titles = []
     carpa_ids = []
-    for sheet in workbook.worksheets:
-        carpa_id = make_id(normalized_sheet_title(sheet.title), used_ids)
-        used_ids.add(carpa_id)
-        carpa = build_carpa_from_sheet(sheet, carpa_id)
-        new_carpas.append(carpa)
-        sheet_titles.append(sheet.title)
-        carpa_ids.append(carpa_id)
-
     try:
-        images_by_carpa = embedded_images(io.BytesIO(content), sheet_titles, carpa_ids)
-    except (KeyError, zipfile.BadZipFile, ElementTree.ParseError) as error:
-        return jsonify(error="No se pudieron procesar las imágenes del Excel: {}".format(error)), 400
+        for sheet in workbook.worksheets:
+            carpa_id = make_id(normalized_sheet_title(sheet.title), used_ids)
+            used_ids.add(carpa_id)
+            carpa = build_carpa_from_sheet(sheet, carpa_id)
+            new_carpas.append(carpa)
+            sheet_titles.append(sheet.title)
+            carpa_ids.append(carpa_id)
+    finally:
+        workbook.close()
+
+    carpas_by_id = {carpa["id"]: carpa for carpa in new_carpas}
+    photo_counts = {carpa["id"]: 0 for carpa in new_carpas}
     imported_photos = []
     try:
-        for carpa in new_carpas:
-            cover_photo = None
-            for index, (extension, image_bytes) in enumerate(
-                images_by_carpa.get(carpa["id"], []), start=1
-            ):
-                photo = save_photo(
-                    carpa["id"],
-                    "excel-{}{}".format(index, extension),
-                    image_bytes,
-                    source="excel",
-                )
-                imported_photos.append((carpa["id"], photo))
-                carpa["photos"].append(photo)
-                if cover_photo is None and not is_excluded_cover_image(image_bytes):
-                    cover_photo = photo["url"]
-            carpa["cover_photo"] = cover_photo
-
+        for carpa_id, extension, image_bytes in iter_embedded_images(
+            io.BytesIO(content), sheet_titles, carpa_ids
+        ):
+            carpa = carpas_by_id[carpa_id]
+            photo_counts[carpa_id] += 1
+            photo = save_photo(
+                carpa_id,
+                "excel-{}{}".format(photo_counts[carpa_id], extension),
+                image_bytes,
+                source="excel",
+            )
+            imported_photos.append((carpa_id, photo))
+            carpa["photos"].append(photo)
+            if carpa["cover_photo"] is None and not is_excluded_cover_image(image_bytes):
+                carpa["cover_photo"] = photo["url"]
         save_data(existing + new_carpas)
+    except (KeyError, zipfile.BadZipFile, ElementTree.ParseError) as error:
+        remove_imported_photos(imported_photos)
+        return jsonify(error="No se pudieron procesar las imágenes del Excel: {}".format(error)), 400
     except ValueError as error:
         remove_imported_photos(imported_photos)
         return jsonify(error="No se pudo importar el Excel: {}".format(error)), 400
@@ -1094,4 +1107,4 @@ if __name__ == "__main__":
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     host = "0.0.0.0" if IS_PRODUCTION else "127.0.0.1"
     port = int(os.environ.get("PORT", "5000"))
-    serve(app, host=host, port=port, threads=1)
+    serve(app, host=host, port=port, threads=2)

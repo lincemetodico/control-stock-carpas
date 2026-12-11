@@ -6,6 +6,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from openpyxl import Workbook
+from openpyxl.drawing.image import Image as ExcelImage
+from PIL import Image as PillowImage
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -56,8 +58,8 @@ class ImportTitleTests(unittest.TestCase):
 
         with patch.object(
             carpas_app,
-            "embedded_images",
-            return_value={"carpa-12": [(".png", large_photo)]},
+            "iter_embedded_images",
+            return_value=[("carpa-12", ".png", large_photo)],
         ):
             response = self.client.post(
                 "/api/import",
@@ -68,6 +70,38 @@ class ImportTitleTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("12 MB", response.json["error"])
         self.assertEqual(self.client.get("/api/carpas").json, [])
+
+    def test_import_streams_embedded_photos_from_read_only_workbook(self):
+        workbook = Workbook()
+        workbook.active.title = "Carpa 12"
+        image_bytes = io.BytesIO()
+        PillowImage.new("RGB", (4, 4), "green").save(image_bytes, format="PNG")
+        image_bytes.seek(0)
+        workbook.active.add_image(ExcelImage(image_bytes), "A1")
+        file_content = io.BytesIO()
+        workbook.save(file_content)
+        file_content.seek(0)
+
+        response = self.client.post(
+            "/api/import",
+            data={"file": (file_content, "inventario.xlsx")},
+            content_type="multipart/form-data",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        imported_carpa = self.client.get("/api/carpas").json[0]
+        self.assertEqual(imported_carpa["title"], "Carpa 12")
+        self.assertEqual(len(imported_carpa["photos"]), 1)
+        photo_response = self.client.get(imported_carpa["photos"][0]["url"])
+        self.assertEqual(photo_response.status_code, 200)
+        photo_response.close()
+
+    def test_import_rejects_a_second_workbook_while_one_is_processing(self):
+        with carpas_app.IMPORT_LOCK:
+            response = self.client.post("/api/import")
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Ya se está procesando", response.json["error"])
 
     def test_import_title_only_trims_surrounding_whitespace(self):
         self.assertEqual(carpas_app.normalized_sheet_title("  Carpa 12  "), "Carpa 12")
