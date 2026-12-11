@@ -1,9 +1,11 @@
+import hmac
 import json
 import hashlib
 import io
 import os
 import posixpath
 import re
+import secrets
 import unicodedata
 import uuid
 import zipfile
@@ -12,22 +14,48 @@ from pathlib import Path
 from urllib.parse import urlparse
 from xml.etree import ElementTree
 
-from flask import Flask, jsonify, render_template, request, send_file
+from flask import (
+    Flask,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    send_from_directory,
+    session,
+    url_for,
+)
 from openpyxl import Workbook, load_workbook
 from openpyxl.drawing.image import Image as ExcelImage
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 from PIL import Image as PillowImage, UnidentifiedImageError
+from waitress import serve
 from werkzeug.utils import secure_filename
 
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = Path(os.environ.get("CARPAS_DATA_DIR") or BASE_DIR / "data").resolve()
 DB_PATH = DATA_DIR / "carpas_db.json"
-UPLOAD_DIR = BASE_DIR / "static" / "uploads" / "carpas"
+UPLOAD_DIR = Path(
+    os.environ.get("CARPAS_UPLOAD_DIR") or BASE_DIR / "static" / "uploads" / "carpas"
+).resolve()
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 MAX_PHOTO_BYTES = 12 * 1024 * 1024
+APP_PASSWORD = os.environ.get("APP_PASSWORD")
+APP_ENV = os.environ.get("APP_ENV", "development").lower()
+SECRET_KEY = os.environ.get("SECRET_KEY")
+AUTH_ENABLED = bool(APP_PASSWORD)
+IS_PRODUCTION = APP_ENV == "production"
+
+if IS_PRODUCTION and not APP_PASSWORD:
+    raise RuntimeError("Configura APP_PASSWORD para habilitar el acceso protegido.")
+if IS_PRODUCTION and len(APP_PASSWORD) < 16:
+    raise RuntimeError("APP_PASSWORD debe tener al menos 16 caracteres.")
+if IS_PRODUCTION and not SECRET_KEY:
+    raise RuntimeError("Configura SECRET_KEY para proteger las sesiones.")
+
 ALLOWED_PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
 IMAGE_EXTENSIONS = {
     "JPEG": ".jpg", "PNG": ".png", "GIF": ".gif", "WEBP": ".webp", "BMP": ".bmp"
@@ -36,7 +64,44 @@ EXCLUDED_COVER_IMAGE_SIZE = (391, 370)
 EXCLUDED_COVER_IMAGE_PIXEL_SHA256 = "3f683b03e6108ecea2c312d4f7e6abc3fa0a609d910694709179b1afda6b16cd"
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
+app.config.update(
+    SECRET_KEY=SECRET_KEY or secrets.token_hex(32),
+    MAX_CONTENT_LENGTH=MAX_UPLOAD_BYTES,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=IS_PRODUCTION,
+)
+
+
+def csrf_token():
+    token = session.get("_csrf_token")
+    if token is None:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    return token
+
+
+app.jinja_env.globals["csrf_token"] = csrf_token
+
+
+@app.before_request
+def require_authentication():
+    if not AUTH_ENABLED or request.endpoint in {"login", "health_check"}:
+        return None
+    if request.endpoint == "static" and not request.path.startswith(
+        "/static/uploads/carpas/"
+    ):
+        return None
+    if not session.get("authenticated"):
+        if request.path.startswith("/api/"):
+            return jsonify(error="Inicia sesión para continuar."), 401
+        return redirect(url_for("login", next=request.full_path))
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        expected = session.get("_csrf_token", "")
+        supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token", "")
+        if not expected or not supplied or not hmac.compare_digest(supplied, expected):
+            return jsonify(error="La solicitud no superó la validación de seguridad."), 400
+    return None
 
 
 def load_data():
@@ -477,7 +542,62 @@ def build_carpa_from_sheet(sheet, carpa_id):
 
 @app.get("/")
 def index():
-    return render_template("index.html")
+    return render_template(
+        "index.html",
+        auth_enabled=AUTH_ENABLED,
+        storage_label="Datos guardados en el alojamiento" if IS_PRODUCTION
+        else "Datos guardados localmente",
+    )
+
+
+@app.get("/healthz")
+def health_check():
+    return "ok"
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if not AUTH_ENABLED:
+        return redirect(url_for("index"))
+    if session.get("authenticated"):
+        return redirect(url_for("index"))
+
+    next_url = request.values.get("next", "")
+    parsed_next = urlparse(next_url)
+    if (
+        not next_url.startswith("/")
+        or next_url.startswith("//")
+        or parsed_next.scheme
+        or parsed_next.netloc
+        or "\\" in next_url
+    ):
+        next_url = url_for("index")
+
+    error = None
+    if request.method == "POST":
+        supplied_password = request.form.get("password", "").encode("utf-8")
+        expected_password = APP_PASSWORD.encode("utf-8")
+        if hmac.compare_digest(supplied_password, expected_password):
+            session.clear()
+            session["authenticated"] = True
+            session["_csrf_token"] = secrets.token_urlsafe(32)
+            return redirect(next_url)
+        error = "La contraseña no es correcta."
+
+    return render_template("login.html", error=error, next_url=next_url), (
+        401 if error else 200
+    )
+
+
+@app.post("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login") if AUTH_ENABLED else url_for("index"))
+
+
+@app.get("/static/uploads/carpas/<path:filename>")
+def uploaded_photo(filename):
+    return send_from_directory(UPLOAD_DIR, filename)
 
 
 @app.get("/api/carpas")
@@ -707,7 +827,9 @@ def add_review(carpa_id):
     carpa = next((item for item in carpas if item["id"] == carpa_id), None)
     if carpa is None:
         return jsonify(error="No se encontró la carpa solicitada."), 404
-    payload = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    if payload is None:
+        payload = request.form
     review_date = str(payload.get("date") or date.today().isoformat()).strip()
     if not is_valid_review_date(review_date):
         return jsonify(error="La fecha de revisión no es válida."), 400
@@ -726,7 +848,22 @@ def add_review(carpa_id):
     review["stakes_missing"] = max(
         0, number_value(carpa.get("general", {}).get("stakes")) - review["stakes_has"]
     )
+    saved_photos = []
+    try:
+        for uploaded in request.files.getlist("photos"):
+            if uploaded and uploaded.filename:
+                saved_photos.append(
+                    save_photo(carpa_id, uploaded.filename, uploaded.read(), source="review")
+                )
+    except ValueError as error:
+        for photo in saved_photos:
+            (UPLOAD_DIR / carpa_id / Path(urlparse(photo["url"]).path).name).unlink(
+                missing_ok=True
+            )
+        return jsonify(error=str(error)), 400
+    review["photos"] = saved_photos
     carpa.setdefault("reviews", []).append(review)
+    carpa.setdefault("photos", []).extend(saved_photos)
     save_data(carpas)
     return jsonify(review), 201
 
@@ -845,4 +982,6 @@ def file_too_large(_error):
 if __name__ == "__main__":
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    app.run(host="127.0.0.1", port=5000, debug=True)
+    host = "0.0.0.0" if IS_PRODUCTION else "127.0.0.1"
+    port = int(os.environ.get("PORT", "5000"))
+    serve(app, host=host, port=port, threads=1)

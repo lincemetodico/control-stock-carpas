@@ -8,14 +8,24 @@ const state = {
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
+const csrfToken = $('meta[name="csrf-token"]')?.content;
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 }[char]));
 const number = (value) => Number(value || 0);
 
 async function api(url, options = {}) {
-  const response = await fetch(url, options);
+  const method = String(options.method || "GET").toUpperCase();
+  const headers = new Headers(options.headers || {});
+  if (csrfToken && !["GET", "HEAD", "OPTIONS"].includes(method)) {
+    headers.set("X-CSRF-Token", csrfToken);
+  }
+  const response = await fetch(url, { ...options, headers });
   const result = await response.json().catch(() => ({}));
+  if (response.status === 401) {
+    const next = `${window.location.pathname}${window.location.search}`;
+    window.location.assign(`/login?next=${encodeURIComponent(next)}`);
+  }
   if (!response.ok) throw new Error(result.error || "No se pudo completar la operación.");
   return result;
 }
@@ -205,10 +215,12 @@ function reviewBlock(review, general, alertsActive) {
   const missingTotal = Object.values(missing).reduce((total, count) => total + count, 0);
   const hasObservationIssue = alertsActive && observationIndicatesIssue(review.observations);
   const showWarning = missingTotal > 0 || hasObservationIssue;
+  const photos = review.photos || [];
   return `<article class="review-item"><div class="review-top"><span>${escapeHtml(review.date)}</span><span>${escapeHtml(review.responsible || "Sin responsable")}</span></div>
     <div class="review-stats"><span class="tag ${showWarning ? "tag-warn" : ""}">Estacas que tiene: ${actual}</span>
     ${missingTotal ? `<span class="review-warning"><b>!</b> ${escapeHtml(missingMessage(missing))}</span>` : ""}</div>
     ${review.observations ? `<p class="review-note">${showWarning ? `<span class="observation-alert" aria-label="Hay elementos faltantes">!</span>` : ""}${escapeHtml(review.observations)}</p>` : ""}
+    ${photos.length ? `<div class="review-photos">${photos.map((photo) => `<a href="${escapeHtml(photo.url)}" target="_blank" rel="noopener"><img src="${escapeHtml(photo.url)}" alt="${escapeHtml(photo.name || "Foto de revisión")}" loading="lazy"></a>`).join("")}</div>` : ""}
     </article>`;
 }
 
@@ -312,6 +324,7 @@ document.addEventListener("click", (event) => {
     $("#reviewForm").reset();
     $("#reviewForm").elements.date.value = new Date().toISOString().slice(0, 10);
     $("#reviewForm").elements.stakes_has.value = "";
+    $("#reviewPhotosSummary").textContent = "Opcional. Puedes seleccionar varias imágenes.";
     $("#reviewExpected").textContent = `Total esperado para esta carpa: ${number(state.activeCarpa?.general?.stakes)} estacas.`;
     openDialog("reviewDialog");
   }
@@ -454,19 +467,27 @@ $("#generalForm").addEventListener("submit", async (event) => {
 $("#reviewForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!state.activeCarpa) return;
-  const values = Object.fromEntries(new FormData(event.currentTarget).entries());
+  const formData = new FormData(event.currentTarget);
   const carpaId = state.activeCarpa.id;
   try {
     await api(`/api/carpas/${encodeURIComponent(carpaId)}/reviews`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values)
+      method: "POST", body: formData
     });
     $("#reviewDialog").close();
     await loadCarpas();
     openCarpa(carpaId);
-    showToast("Revisión agregada al historial.");
+    showToast("Revisión agregada al historial con sus fotos.");
   } catch (error) {
     showToast(error.message, true);
   }
+});
+
+$("#reviewPhotosButton").addEventListener("click", () => $("#reviewPhotosInput").click());
+$("#reviewPhotosInput").addEventListener("change", (event) => {
+  const files = Array.from(event.currentTarget.files || []);
+  $("#reviewPhotosSummary").textContent = files.length
+    ? files.map((file) => file.name).join(" · ")
+    : "Opcional. Puedes seleccionar varias imágenes.";
 });
 
 $("#detailContent").addEventListener("click", (event) => {

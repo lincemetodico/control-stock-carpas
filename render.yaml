@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: control-stock-carpas
+    runtime: python
+    plan: starter
+    numInstances: 1
+    buildCommand: pip install -r requirements.txt
+    startCommand: python app.py
+    healthCheckPath: /healthz
+    disk:
+      name: carpas-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_PASSWORD
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: CARPAS_DATA_DIR
+        value: /var/data
+      - key: CARPAS_UPLOAD_DIR
+        value: /var/data/uploads/carpas
