@@ -138,6 +138,7 @@ kbd { padding: 3px 4px; border: 1px solid #e9ece9; border-radius: 4px; color: #a
 .fact strong { color: #344840; font-size: 12px; font-weight: 600; white-space: pre-wrap; }
 .review-item { margin-bottom: 9px; padding: 13px; border: 1px solid #e8ece6; border-radius: 9px; background: #fff; }
 .review-top { display: flex; justify-content: space-between; color: #334940; font-size: 10px; font-weight: 700; }
+.review-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
 .review-stats { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
 .review-warning { display: inline-flex; align-items: center; gap: 6px; color: #b6473f; font-size: 10px; font-weight: 700; }
 .review-warning b { width: 16px; height: 16px; flex-basis: 16px; }

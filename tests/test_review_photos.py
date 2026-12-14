@@ -93,6 +93,52 @@ class ReviewPhotoTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(carpas_app.load_data()[0]["reviews"][0]["photos"], [])
 
+    def test_delete_review_requires_confirmation_and_removes_its_photo_references(self):
+        image = io.BytesIO()
+        Image.new("RGB", (20, 20), "blue").save(image, format="PNG")
+        review_photo = carpas_app.save_photo(
+            "carpa-1", "revision.png", image.getvalue(), source="review"
+        )
+        general_photo = carpas_app.save_photo("carpa-1", "carpa.png", image.getvalue())
+        carpa = carpas_app.load_data()[0]
+        carpa.update({
+            "reviews": [{
+                "date": "2026-12-11",
+                "responsible": "Responsable",
+                "photos": [review_photo],
+            }],
+            "photos": [review_photo, general_photo],
+            "cover_photo": review_photo["url"],
+            "markers": [
+                {"id": "review-marker", "photo": review_photo["url"]},
+                {"id": "general-marker", "photo": general_photo["url"]},
+            ],
+        })
+        carpas_app.save_data([carpa])
+        review_path = carpas_app.UPLOAD_DIR / "carpa-1" / Path(review_photo["url"]).name
+
+        rejected = self.client.delete(
+            "/api/carpas/carpa-1/reviews/0",
+            json={"confirm_date": "2026-12-10", "confirm_responsible": "Responsable"},
+        )
+
+        self.assertEqual(rejected.status_code, 400)
+        self.assertTrue(review_path.is_file())
+        self.assertEqual(len(carpas_app.load_data()[0]["reviews"]), 1)
+
+        response = self.client.delete(
+            "/api/carpas/carpa-1/reviews/0",
+            json={"confirm_date": "2026-12-11", "confirm_responsible": "Responsable"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        saved = carpas_app.load_data()[0]
+        self.assertEqual(saved["reviews"], [])
+        self.assertEqual(saved["photos"], [general_photo])
+        self.assertIsNone(saved["cover_photo"])
+        self.assertEqual(saved["markers"], [{"id": "general-marker", "photo": general_photo["url"]}])
+        self.assertFalse(review_path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

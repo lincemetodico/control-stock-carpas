@@ -982,6 +982,67 @@ def add_review(carpa_id):
     return jsonify(review), 201
 
 
+@app.delete("/api/carpas/<carpa_id>/reviews/<int:review_index>")
+def delete_review(carpa_id, review_index):
+    carpas = load_data()
+    carpa = next((item for item in carpas if item["id"] == carpa_id), None)
+    if carpa is None:
+        return jsonify(error="No se encontró la carpa solicitada."), 404
+
+    reviews = carpa.get("reviews", [])
+    if review_index >= len(reviews):
+        return jsonify(error="No se encontró la revisión solicitada."), 404
+
+    review = reviews[review_index]
+    payload = request.get_json(silent=True) or {}
+    if (payload.get("confirm_date") != review.get("date")
+            or payload.get("confirm_responsible") != (review.get("responsible") or "")):
+        return jsonify(error="La confirmación no coincide con la revisión."), 400
+
+    review_photos = review.get("photos", [])
+    photo_urls = {
+        photo["url"] for photo in review_photos
+        if isinstance(photo, dict) and isinstance(photo.get("url"), str)
+    }
+    remaining_photo_urls = {
+        photo["url"]
+        for index, other_review in enumerate(reviews)
+        if index != review_index
+        for photo in other_review.get("photos", [])
+        if isinstance(photo, dict) and isinstance(photo.get("url"), str)
+    }
+    removed_photo_urls = photo_urls - remaining_photo_urls
+
+    carpa["reviews"].pop(review_index)
+    carpa["photos"] = [
+        photo for photo in carpa.get("photos", [])
+        if photo.get("url") not in removed_photo_urls
+    ]
+    if carpa.get("cover_photo") in removed_photo_urls:
+        carpa["cover_photo"] = None
+    carpa["markers"] = [
+        marker for marker in carpa.get("markers", [])
+        if marker.get("photo") not in removed_photo_urls
+    ]
+    save_data(carpas)
+
+    failed_photos = []
+    for photo_url in removed_photo_urls:
+        try:
+            remove_photo(carpa_id, photo_url)
+        except (OSError, StorageApiError):
+            app.logger.exception("No se pudo borrar una foto de revisión.")
+            failed_photos.append(photo_url.rsplit("/", 1)[-1])
+
+    result = {"message": "La revisión se eliminó correctamente."}
+    if failed_photos:
+        result["warning"] = (
+            "La revisión se eliminó, pero no se pudieron borrar estas fotos: "
+            + ", ".join(failed_photos)
+        )
+    return jsonify(result)
+
+
 @app.post("/api/carpas/<carpa_id>/markers")
 def save_marker(carpa_id):
     carpas = load_data()

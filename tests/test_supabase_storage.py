@@ -145,6 +145,32 @@ class SupabaseStorageTests(unittest.TestCase):
 
         self.assertEqual(carpas_app.SUPABASE_CLIENT.storage.files, {})
 
+    def test_deleting_review_removes_its_remote_photo(self):
+        image_bytes = io.BytesIO()
+        Image.new("RGB", (20, 20), "teal").save(image_bytes, format="PNG")
+        photo = carpas_app.save_photo(
+            "carpa-1", "revision.png", image_bytes.getvalue(), source="review"
+        )
+        carpas_app.save_data([{
+            "id": "carpa-1",
+            "title": "Carpa 1",
+            "reviews": [{
+                "date": "2026-12-11",
+                "responsible": "Responsable",
+                "photos": [photo],
+            }],
+            "photos": [photo],
+        }])
+
+        response = self.client.delete(
+            "/api/carpas/carpa-1/reviews/0",
+            json={"confirm_date": "2026-12-11", "confirm_responsible": "Responsable"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(carpas_app.load_data()[0]["reviews"], [])
+        self.assertEqual(carpas_app.SUPABASE_CLIENT.storage.files, {})
+
 
 if __name__ == "__main__":
     unittest.main()

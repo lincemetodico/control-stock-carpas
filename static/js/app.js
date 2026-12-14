@@ -4,6 +4,7 @@ const state = {
   activeMarker: null,
   pendingMarker: null,
   deletingCarpa: null,
+  deletingReview: null,
   toastTimer: null
 };
 
@@ -175,7 +176,11 @@ function renderDetail(carpa) {
   const general = carpa.general || {};
   const allReviews = validReviews(carpa);
   const clearIndex = lastClearReviewIndex(allReviews);
-  const reviews = allReviews.map((review, index) => ({ review, index })).reverse();
+  const reviews = allReviews.map((review, index) => ({
+    review,
+    index,
+    reviewIndex: (carpa.reviews || []).indexOf(review)
+  })).reverse();
   const photos = carpa.photos || [];
   $("#detailContent").innerHTML = `
     <header class="detail-header"><p class="eyebrow">DETALLE DEL EQUIPO</p><h2>${escapeHtml(carpa.title)}</h2>
@@ -190,7 +195,7 @@ function renderDetail(carpa) {
       ${photos.length ? `<div class="photo-grid">${photos.map((photo) => photoBlock(carpa, photo, photos)).join("")}</div>` : `<p class="empty-hint">Aún no hay fotos. Importa una hoja con imágenes o añade fotos al crear una carpa.</p>`}
     </section>
     <section class="detail-block"><h3>Historial de revisiones <span class="tag">${reviews.length}</span></h3>
-      ${reviews.length ? reviews.map(({ review, index }) => reviewBlock(review, general, index > clearIndex)).join("") : `<p class="empty-hint">Todavía no hay revisiones con fecha registrada.</p>`}
+      ${reviews.length ? reviews.map(({ review, index, reviewIndex }) => reviewBlock(review, general, index > clearIndex, reviewIndex)).join("") : `<p class="empty-hint">Todavía no hay revisiones con fecha registrada.</p>`}
     </section>`;
 }
 
@@ -209,7 +214,7 @@ function photoBlock(carpa, photo, photos) {
     </div></div>`;
 }
 
-function reviewBlock(review, general, alertsActive) {
+function reviewBlock(review, general, alertsActive, reviewIndex) {
   const actual = number(review.stakes_has);
   const missing = alertsActive ? missingCounts(review, general) : { stakes: 0, poles: 0, guylines: 0 };
   const missingTotal = Object.values(missing).reduce((total, count) => total + count, 0);
@@ -221,6 +226,7 @@ function reviewBlock(review, general, alertsActive) {
     ${missingTotal ? `<span class="review-warning"><b>!</b> ${escapeHtml(missingMessage(missing))}</span>` : ""}</div>
     ${review.observations ? `<p class="review-note">${showWarning ? `<span class="observation-alert" aria-label="Hay elementos faltantes">!</span>` : ""}${escapeHtml(review.observations)}</p>` : ""}
     ${photos.length ? `<div class="review-photos">${photos.map((photo) => `<a href="${escapeHtml(photo.url)}" target="_blank" rel="noopener"><img src="${escapeHtml(photo.url)}" alt="${escapeHtml(photo.name || "Foto de revisión")}" loading="lazy"></a>`).join("")}</div>` : ""}
+    <div class="review-actions"><button type="button" class="button button-danger button-small" data-delete-review="${reviewIndex}">Eliminar revisión</button></div>
     </article>`;
 }
 
@@ -233,7 +239,26 @@ function openDeleteDialog(carpaId) {
   const carpa = state.carpas.find((item) => item.id === carpaId);
   if (!carpa) return;
   state.deletingCarpa = carpa;
+  state.deletingReview = null;
   $("#deleteHeading").textContent = `¿Eliminar ${carpa.title}?`;
+  $("#deleteConfirmationText").textContent = "Confirmo que quiero eliminar esta carpa y todos sus datos.";
+  $("#confirmDelete").textContent = "Eliminar definitivamente";
+  $("#deleteFirstStep").hidden = false;
+  $("#deleteSecondStep").hidden = true;
+  $("#deleteConfirmation").checked = false;
+  $("#confirmDelete").disabled = true;
+  openDialog("deleteDialog");
+}
+
+function openDeleteReviewDialog(carpaId, reviewIndex) {
+  const carpa = state.carpas.find((item) => item.id === carpaId);
+  const review = carpa?.reviews?.[reviewIndex];
+  if (!carpa || !review) return;
+  state.deletingCarpa = null;
+  state.deletingReview = { carpaId, reviewIndex, review };
+  $("#deleteHeading").textContent = `¿Eliminar la revisión del ${review.date}?`;
+  $("#deleteConfirmationText").textContent = "Confirmo que quiero eliminar esta revisión y sus fotos.";
+  $("#confirmDelete").textContent = "Eliminar revisión";
   $("#deleteFirstStep").hidden = false;
   $("#deleteSecondStep").hidden = true;
   $("#deleteConfirmation").checked = false;
@@ -311,6 +336,12 @@ document.addEventListener("keydown", (event) => {
 document.addEventListener("click", (event) => {
   const closeButton = event.target.closest("[data-close]");
   if (closeButton) document.getElementById(closeButton.dataset.close).close();
+  const deleteReviewButton = event.target.closest("[data-delete-review]");
+  if (deleteReviewButton) {
+    event.stopPropagation();
+    openDeleteReviewDialog(state.activeCarpa?.id, Number(deleteReviewButton.dataset.deleteReview));
+    return;
+  }
   const deleteButton = event.target.closest("[data-delete-carpa]");
   if (deleteButton) {
     event.stopPropagation();
@@ -388,10 +419,38 @@ $("#deleteConfirmation").addEventListener("change", (event) => {
 });
 $("#deleteDialog").addEventListener("close", () => {
   state.deletingCarpa = null;
+  state.deletingReview = null;
 });
 $("#deleteForm").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!state.deletingCarpa || !$("#deleteConfirmation").checked) return;
+  if (!$("#deleteConfirmation").checked) return;
+  if (state.deletingReview) {
+    const { carpaId, reviewIndex, review } = state.deletingReview;
+    const button = $("#confirmDelete");
+    button.disabled = true;
+    try {
+      const result = await api(
+        `/api/carpas/${encodeURIComponent(carpaId)}/reviews/${reviewIndex}`,
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            confirm_date: review.date,
+            confirm_responsible: review.responsible || ""
+          })
+        }
+      );
+      $("#deleteDialog").close();
+      await loadCarpas();
+      if (state.activeCarpa?.id === carpaId) openCarpa(carpaId);
+      showToast(result.warning || "La revisión fue eliminada.", Boolean(result.warning));
+    } catch (error) {
+      showToast(error.message, true);
+      button.disabled = false;
+    }
+    return;
+  }
+  if (!state.deletingCarpa) return;
   const carpa = state.deletingCarpa;
   const button = $("#confirmDelete");
   button.disabled = true;
