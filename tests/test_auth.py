@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import unittest
@@ -54,6 +55,31 @@ class AuthenticationTests(unittest.TestCase):
         static_response = self.client.get("/static/css/style.css")
         self.assertEqual(static_response.status_code, 200)
         static_response.close()
+
+        worker_response = self.client.get("/sw.js")
+        self.assertEqual(worker_response.status_code, 200)
+        self.assertEqual(
+            worker_response.headers["Service-Worker-Allowed"], "/"
+        )
+        self.assertEqual(worker_response.headers["Cache-Control"], "no-cache")
+        worker_response.close()
+
+        manifest_response = self.client.get("/static/manifest.webmanifest")
+        self.assertEqual(manifest_response.status_code, 200)
+        self.assertIn("application/manifest+json", manifest_response.content_type)
+        manifest = json.loads(manifest_response.get_data(as_text=True))
+        self.assertEqual(manifest["start_url"], "/")
+        self.assertEqual(manifest["scope"], "/")
+        manifest_response.close()
+
+        for icon in manifest["icons"]:
+            icon_response = self.client.get(icon["src"])
+            self.assertEqual(icon_response.status_code, 200)
+            icon_response.close()
+
+        offline_response = self.client.get("/static/offline.html")
+        self.assertEqual(offline_response.status_code, 200)
+        offline_response.close()
 
         photo_response = self.client.get(
             "/static/uploads/carpas/carpa-1/foto.png"

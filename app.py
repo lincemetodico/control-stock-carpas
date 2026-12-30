@@ -102,7 +102,11 @@ app.jinja_env.globals["csrf_token"] = csrf_token
 
 @app.before_request
 def require_authentication():
-    if not AUTH_ENABLED or request.endpoint in {"login", "health_check"}:
+    if not AUTH_ENABLED or request.endpoint in {
+        "login",
+        "health_check",
+        "service_worker",
+    }:
         return None
     if request.endpoint == "static" and not request.path.startswith(
         "/static/uploads/carpas/"
@@ -625,6 +629,16 @@ def index():
 @app.get("/healthz")
 def health_check():
     return "ok"
+
+
+@app.get("/sw.js")
+def service_worker():
+    response = send_from_directory(
+        app.static_folder, "sw.js", mimetype="application/javascript"
+    )
+    response.headers["Cache-Control"] = "no-cache"
+    response.headers["Service-Worker-Allowed"] = "/"
+    return response
 
 
 @app.route("/login", methods=["GET", "POST"])

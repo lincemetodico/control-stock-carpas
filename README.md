@@ -40,6 +40,12 @@ Render Free ofrece horas y ancho de banda limitados; si se agotan y no hay méto
 
 En local, inicia `python app.py` y abre <http://127.0.0.1:5000>.
 
+## Instalar como aplicación
+
+La versión publicada se puede instalar como una PWA desde un navegador compatible. En Microsoft Edge o Google Chrome, abre la URL de Render y elige **Instalar esta aplicación** desde el menú del navegador. En iPhone o iPad, abre la página en Safari y usa **Compartir → Agregar a pantalla de inicio**.
+
+La PWA conserva el inicio de sesión y consulta el inventario en Supabase; necesita conexión a internet para ver y guardar datos. Solo guarda en caché recursos públicos de la interfaz y una pantalla informativa sin conexión. No almacena el inventario ni las fotos privadas en la caché del navegador.
+
 Al importar, cada hoja se agrega como una carpa nueva, aunque el nombre coincida con uno ya registrado. La aplicación asigna IDs internos únicos y conserva todos los registros anteriores. La primera imagen apta de la hoja se selecciona automáticamente como portada; la ilustración técnica repetida en las hojas no se usa como portada y, si es la única imagen, el espacio queda vacío.
 
 En el detalle de una carpa, usa **Usar en portada** debajo de la foto que quieras mostrar en la tarjeta del inventario. Las carpas sin imágenes quedan sin foto.
