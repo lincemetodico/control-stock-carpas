@@ -28,6 +28,7 @@ button { color: inherit; }
 .breadcrumb { color: #9aa49f; font-size: 11px; }
 .breadcrumb span { padding: 0 9px; color: #c1c9c4; }
 .breadcrumb b { color: #53615c; font-weight: 600; }
+.topbar-actions { display: flex; align-items: center; gap: 8px; }
 .button { display: inline-flex; min-height: 39px; align-items: center; justify-content: center; gap: 8px; padding: 0 15px; border: 1px solid transparent; border-radius: 8px; cursor: pointer; font-size: 11px; font-weight: 700; text-decoration: none; transition: transform .15s, background .15s, border-color .15s; }
 .button:hover { transform: translateY(-1px); }
 .button:disabled, .button:disabled:hover { cursor: wait; opacity: .65; transform: none; }
@@ -173,6 +174,8 @@ kbd { padding: 3px 4px; border: 1px solid #e9ece9; border-radius: 4px; color: #a
 .login-error { padding: 10px 12px; border-radius: 7px; background: #fff1ed; color: #a9533c; font-size: 11px; }
 .login-card form { display: grid; gap: 16px; }
 .login-card .button { width: 100%; }
+.install-dialog-copy { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.install-dialog-copy[hidden] { display: none; }
 
 @media (max-width: 1180px) {
   .main-content { padding-right: 32px; padding-left: 32px; }

@@ -33,12 +33,15 @@
     <main class="main-content">
       <header class="topbar">
         <div class="breadcrumb">Inventario <span>/</span> <b>Carpas</b></div>
+        <div class="topbar-actions">
+          <button class="button button-outline button-small" type="button" data-install-app>Instalar app</button>
         {% if auth_enabled %}
         <form action="{{ url_for('logout') }}" method="post">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button class="button button-outline" type="submit">Cerrar sesión</button>
+          <button class="button button-outline button-small" type="submit">Cerrar sesión</button>
         </form>
         {% endif %}
+        </div>
       </header>
 
       <section class="page-heading">
@@ -202,6 +205,7 @@
     </article>
   </section>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  {% include "_install_dialog.html" %}
   <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/pwa.js') }}" defer></script>
 </body>

@@ -48,6 +48,12 @@ class AuthenticationTests(unittest.TestCase):
         self.assertIn("/login", page_response.headers["Location"])
         page_response.close()
 
+        login_response = self.client.get("/login")
+        self.assertEqual(login_response.status_code, 200)
+        self.assertIn(b'data-install-app', login_response.data)
+        self.assertIn(b'id="installHelpDialog"', login_response.data)
+        login_response.close()
+
         api_response = self.client.get("/api/carpas")
         self.assertEqual(api_response.status_code, 401)
         api_response.close()
@@ -95,6 +101,8 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(accepted.status_code, 302)
         page = self.client.get("/")
         self.assertEqual(page.status_code, 200)
+        self.assertIn(b'data-install-app', page.data)
+        self.assertIn(b'id="installHelpDialog"', page.data)
 
         with self.client.session_transaction() as browser_session:
             csrf_token = browser_session["_csrf_token"]

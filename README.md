@@ -42,7 +42,7 @@ En local, inicia `python app.py` y abre <http://127.0.0.1:5000>.
 
 ## Instalar como aplicación
 
-La versión publicada se puede instalar como una PWA desde un navegador compatible. En Microsoft Edge o Google Chrome, abre la URL de Render y elige **Instalar esta aplicación** desde el menú del navegador. En iPhone o iPad, abre la página en Safari y usa **Compartir → Agregar a pantalla de inicio**.
+La versión publicada se puede instalar como una PWA desde el botón **Instalar app** de la pantalla de acceso o del inventario. En Android y navegadores compatibles, el botón abre el instalador del navegador. En iPhone o iPad, muestra cómo usar **Compartir → Agregar a pantalla de inicio**; si el navegador no ofrece esa opción, abre la página en Safari. En otros navegadores se muestran los pasos disponibles para ese dispositivo.
 
 La PWA conserva el inicio de sesión y consulta el inventario en Supabase; necesita conexión a internet para ver y guardar datos. Solo guarda en caché recursos públicos de la interfaz y una pantalla informativa sin conexión. No almacena el inventario ni las fotos privadas en la caché del navegador.
 
