@@ -94,6 +94,11 @@ class SupabaseStorageTests(unittest.TestCase):
         carpas_app.UPLOAD_DIR = temporary_root / "uploads"
         carpas_app.SUPABASE_CLIENT = FakeSupabase()
         self.client = carpas_app.app.test_client()
+        self.client.get("/").close()
+        with self.client.session_transaction() as browser_session:
+            self.csrf_headers = {
+                "X-CSRF-Token": browser_session["_csrf_token"],
+            }
 
     def tearDown(self):
         (
@@ -165,6 +170,7 @@ class SupabaseStorageTests(unittest.TestCase):
         response = self.client.delete(
             "/api/carpas/carpa-1/reviews/0",
             json={"confirm_date": "2026-12-11", "confirm_responsible": "Responsable"},
+            headers=self.csrf_headers,
         )
 
         self.assertEqual(response.status_code, 200)

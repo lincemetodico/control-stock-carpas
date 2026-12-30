@@ -29,6 +29,11 @@ class ImportTitleTests(unittest.TestCase):
         carpas_app.DB_PATH = carpas_app.DATA_DIR / "carpas_db.json"
         carpas_app.UPLOAD_DIR = temporary_root / "uploads"
         self.client = carpas_app.app.test_client()
+        self.client.get("/").close()
+        with self.client.session_transaction() as browser_session:
+            self.csrf_headers = {
+                "X-CSRF-Token": browser_session["_csrf_token"],
+            }
 
     def tearDown(self):
         carpas_app.DATA_DIR, carpas_app.DB_PATH, carpas_app.UPLOAD_DIR = self.original_paths
@@ -45,6 +50,7 @@ class ImportTitleTests(unittest.TestCase):
             "/api/import",
             data={"file": (file_content, "inventario.xlsx")},
             content_type="multipart/form-data",
+            headers=self.csrf_headers,
         )
 
         self.assertEqual(response.status_code, 200)
@@ -67,6 +73,7 @@ class ImportTitleTests(unittest.TestCase):
                 "/api/import",
                 data={"file": (file_content, "inventario.xlsx")},
                 content_type="multipart/form-data",
+                headers=self.csrf_headers,
             )
 
         self.assertEqual(response.status_code, 400)
@@ -88,6 +95,7 @@ class ImportTitleTests(unittest.TestCase):
             "/api/import",
             data={"file": (file_content, "inventario.xlsx")},
             content_type="multipart/form-data",
+            headers=self.csrf_headers,
         )
 
         self.assertEqual(response.status_code, 200)
@@ -121,6 +129,7 @@ class ImportTitleTests(unittest.TestCase):
             "/api/import",
             data={"file": (file_content, "inventario.xlsx")},
             content_type="multipart/form-data",
+            headers=self.csrf_headers,
         )
 
         self.assertEqual(response.status_code, 200)
@@ -130,7 +139,7 @@ class ImportTitleTests(unittest.TestCase):
 
     def test_import_rejects_a_second_workbook_while_one_is_processing(self):
         with carpas_app.IMPORT_LOCK:
-            response = self.client.post("/api/import")
+            response = self.client.post("/api/import", headers=self.csrf_headers)
 
         self.assertEqual(response.status_code, 409)
         self.assertIn("Ya se está procesando", response.json["error"])

@@ -121,6 +121,34 @@ class AuthenticationTests(unittest.TestCase):
         )
         self.assertEqual(accepted_change.status_code, 404)
 
+    def test_public_inventory_without_password_still_requires_csrf(self):
+        carpas_app.AUTH_ENABLED = False
+        carpas_app.APP_PASSWORD = None
+
+        page = self.client.get("/")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b'data-install-app', page.data)
+
+        login_page = self.client.get("/login")
+        self.assertEqual(login_page.status_code, 302)
+        self.assertEqual(login_page.headers["Location"], "/")
+
+        rejected_change = self.client.post(
+            "/api/carpas/no-existe/reviews",
+            json={"date": "2026-12-11", "stakes_has": 1},
+        )
+        self.assertEqual(rejected_change.status_code, 400)
+
+        with self.client.session_transaction() as browser_session:
+            csrf_token = browser_session["_csrf_token"]
+
+        accepted_change = self.client.post(
+            "/api/carpas/no-existe/reviews",
+            json={"date": "2026-12-11", "stakes_has": 1},
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        self.assertEqual(accepted_change.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

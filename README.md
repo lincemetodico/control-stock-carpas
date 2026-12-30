@@ -29,10 +29,10 @@ La configuración usa Render Free para la aplicación y Supabase Free para conse
 
 1. Sube este proyecto a GitHub sin incluir `data/carpas_db.json` ni `static/uploads/carpas/`; esos datos locales están excluidos por `.gitignore`.
 2. Crea un proyecto gratuito en Supabase. En **SQL Editor**, ejecuta el contenido de [`supabase/schema.sql`](supabase/schema.sql).
-3. En **Storage**, crea un bucket privado llamado `carpa-photos`. No se necesitan políticas públicas: Flask usa la clave de servidor y sirve las fotos detrás del inicio de sesión.
+3. En **Storage**, crea un bucket privado llamado `carpa-photos`. No se necesitan políticas públicas: Flask usa la clave de servidor para servir las fotos.
 4. En la configuración/API del proyecto Supabase, copia la URL del proyecto y una clave secreta de servidor (`service_role`/secret). No publiques esa clave ni la pongas en el código o en GitHub.
-5. En Render, crea un **Blueprint** desde este repositorio. El [`render.yaml`](render.yaml) especifica el plan **Free**, no crea disco y solicita `APP_PASSWORD`, `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`. Completa estos valores en Render; utiliza una contraseña única de al menos 16 caracteres. `SECRET_KEY` se genera automáticamente. No selecciones ningún plan pago ni disco.
-6. Espera el despliegue y abre la URL `onrender.com` asignada. Comparte la URL y la contraseña solo con quienes deban administrar el inventario.
+5. En Render, crea un **Blueprint** desde este repositorio. El [`render.yaml`](render.yaml) especifica el plan **Free**, no crea disco y solicita `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`. Completa estos valores en Render. `SECRET_KEY` se genera automáticamente. No selecciones ningún plan pago ni disco.
+6. Espera el despliegue y abre la URL `onrender.com` asignada. El inventario queda público: cualquier persona que tenga el enlace puede consultar, agregar, modificar y borrar registros.
 
 La versión publicada empieza vacía: no se transfieren la base ni las fotos de este dispositivo. El inventario local continúa guardándose en `data/carpas_db.json` y `static/uploads/carpas/`; los datos agregados a la URL pública se guardan en Supabase.
 
@@ -42,9 +42,9 @@ En local, inicia `python app.py` y abre <http://127.0.0.1:5000>.
 
 ## Instalar como aplicación
 
-La versión publicada se puede instalar como una PWA desde el botón **Instalar app** de la pantalla de acceso o del inventario. En Android y navegadores compatibles, el botón abre el instalador del navegador. En iPhone o iPad, muestra cómo usar **Compartir → Agregar a pantalla de inicio**; si el navegador no ofrece esa opción, abre la página en Safari. En otros navegadores se muestran los pasos disponibles para ese dispositivo.
+La versión publicada se puede instalar como una PWA desde el botón **Instalar app** de la pantalla del inventario. En Android y navegadores compatibles, el botón abre el instalador del navegador. En iPhone o iPad, muestra cómo usar **Compartir → Agregar a pantalla de inicio**; si el navegador no ofrece esa opción, abre la página en Safari. En otros navegadores se muestran los pasos disponibles para ese dispositivo.
 
-La PWA conserva el inicio de sesión y consulta el inventario en Supabase; necesita conexión a internet para ver y guardar datos. Solo guarda en caché recursos públicos de la interfaz y una pantalla informativa sin conexión. No almacena el inventario ni las fotos privadas en la caché del navegador.
+La aplicación consulta el inventario en Supabase y necesita conexión a internet para ver y guardar datos. Solo guarda en caché recursos públicos de la interfaz y una pantalla informativa sin conexión. No almacena el inventario ni las fotos en la caché del navegador.
 
 Al importar, cada hoja se agrega como una carpa nueva, aunque el nombre coincida con uno ya registrado. La aplicación asigna IDs internos únicos y conserva todos los registros anteriores. La primera imagen apta de la hoja se selecciona automáticamente como portada; la ilustración técnica repetida en las hojas no se usa como portada y, si es la única imagen, el espacio queda vacío.
 

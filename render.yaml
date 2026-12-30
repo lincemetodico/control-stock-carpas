@@ -10,8 +10,6 @@ services:
     envVars:
       - key: APP_ENV
         value: production
-      - key: APP_PASSWORD
-        sync: false
       - key: SECRET_KEY
         generateValue: true
       - key: SUPABASE_URL

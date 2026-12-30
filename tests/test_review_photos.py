@@ -34,6 +34,11 @@ class ReviewPhotoTests(unittest.TestCase):
             }
         ])
         self.client = carpas_app.app.test_client()
+        self.client.get("/").close()
+        with self.client.session_transaction() as browser_session:
+            self.csrf_headers = {
+                "X-CSRF-Token": browser_session["_csrf_token"],
+            }
 
     def tearDown(self):
         carpas_app.DATA_DIR, carpas_app.DB_PATH, carpas_app.UPLOAD_DIR = self.original_paths
@@ -54,6 +59,7 @@ class ReviewPhotoTests(unittest.TestCase):
                 "photos": (image, "detalle.png"),
             },
             content_type="multipart/form-data",
+            headers=self.csrf_headers,
         )
 
         self.assertEqual(response.status_code, 201)
@@ -77,6 +83,7 @@ class ReviewPhotoTests(unittest.TestCase):
                 "photos": (io.BytesIO(b"not an image"), "detalle.png"),
             },
             content_type="multipart/form-data",
+            headers=self.csrf_headers,
         )
 
         self.assertEqual(response.status_code, 400)
@@ -88,6 +95,7 @@ class ReviewPhotoTests(unittest.TestCase):
         response = self.client.post(
             "/api/carpas/carpa-1/reviews",
             json={"date": "2026-12-11", "stakes_has": 8},
+            headers=self.csrf_headers,
         )
 
         self.assertEqual(response.status_code, 201)
@@ -120,6 +128,7 @@ class ReviewPhotoTests(unittest.TestCase):
         rejected = self.client.delete(
             "/api/carpas/carpa-1/reviews/0",
             json={"confirm_date": "2026-12-10", "confirm_responsible": "Responsable"},
+            headers=self.csrf_headers,
         )
 
         self.assertEqual(rejected.status_code, 400)
@@ -129,6 +138,7 @@ class ReviewPhotoTests(unittest.TestCase):
         response = self.client.delete(
             "/api/carpas/carpa-1/reviews/0",
             json={"confirm_date": "2026-12-11", "confirm_responsible": "Responsable"},
+            headers=self.csrf_headers,
         )
 
         self.assertEqual(response.status_code, 200)

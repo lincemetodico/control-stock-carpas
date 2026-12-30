@@ -58,10 +58,6 @@ IS_PRODUCTION = APP_ENV == "production"
 
 if bool(SUPABASE_URL) != bool(SUPABASE_SERVICE_ROLE_KEY):
     raise RuntimeError("Configura SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY juntos.")
-if IS_PRODUCTION and not APP_PASSWORD:
-    raise RuntimeError("Configura APP_PASSWORD para habilitar el acceso protegido.")
-if IS_PRODUCTION and len(APP_PASSWORD) < 16:
-    raise RuntimeError("APP_PASSWORD debe tener al menos 16 caracteres.")
 if IS_PRODUCTION and not SECRET_KEY:
     raise RuntimeError("Configura SECRET_KEY para proteger las sesiones.")
 if IS_PRODUCTION and not SUPABASE_URL:
@@ -102,7 +98,7 @@ app.jinja_env.globals["csrf_token"] = csrf_token
 
 @app.before_request
 def require_authentication():
-    if not AUTH_ENABLED or request.endpoint in {
+    if request.endpoint in {
         "login",
         "health_check",
         "service_worker",
@@ -112,7 +108,7 @@ def require_authentication():
         "/static/uploads/carpas/"
     ):
         return None
-    if not session.get("authenticated"):
+    if AUTH_ENABLED and not session.get("authenticated"):
         if request.path.startswith("/api/"):
             return jsonify(error="Inicia sesión para continuar."), 401
         return redirect(url_for("login", next=request.full_path))
