@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from xml.etree import ElementTree
 
+from gotrue.errors import AuthApiError, AuthRetryableError
 from flask import (
     Flask,
     jsonify,
@@ -47,21 +48,25 @@ UPLOAD_DIR = Path(
 ).resolve()
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 MAX_PHOTO_BYTES = 12 * 1024 * 1024
-APP_PASSWORD = os.environ.get("APP_PASSWORD")
 APP_ENV = os.environ.get("APP_ENV", "development").lower()
 SECRET_KEY = os.environ.get("SECRET_KEY")
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
 SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+SUPABASE_AUTH_KEY = os.environ.get("SUPABASE_AUTH_KEY", "").strip()
 SUPABASE_BUCKET = os.environ.get("SUPABASE_BUCKET", "carpa-photos").strip()
-AUTH_ENABLED = bool(APP_PASSWORD)
+AUTH_ENABLED = bool(SUPABASE_AUTH_KEY)
 IS_PRODUCTION = APP_ENV == "production"
 
 if bool(SUPABASE_URL) != bool(SUPABASE_SERVICE_ROLE_KEY):
     raise RuntimeError("Configura SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY juntos.")
+if bool(SUPABASE_URL) != bool(SUPABASE_AUTH_KEY):
+    raise RuntimeError("Configura SUPABASE_URL y SUPABASE_AUTH_KEY juntos.")
 if IS_PRODUCTION and not SECRET_KEY:
     raise RuntimeError("Configura SECRET_KEY para proteger las sesiones.")
 if IS_PRODUCTION and not SUPABASE_URL:
     raise RuntimeError("Configura Supabase para conservar los datos en el alojamiento gratuito.")
+if IS_PRODUCTION and not SUPABASE_AUTH_KEY:
+    raise RuntimeError("Configura SUPABASE_AUTH_KEY para exigir inicio de sesión.")
 
 SUPABASE_CLIENT = (
     create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY) if SUPABASE_URL else None
@@ -99,16 +104,19 @@ app.jinja_env.globals["csrf_token"] = csrf_token
 @app.before_request
 def require_authentication():
     if request.endpoint in {
-        "login",
         "health_check",
         "service_worker",
-    }:
+    } or (request.endpoint in {"login", "signup"} and request.method == "GET"):
         return None
     if request.endpoint == "static" and not request.path.startswith(
         "/static/uploads/carpas/"
     ):
         return None
-    if AUTH_ENABLED and not session.get("authenticated"):
+    if (
+        AUTH_ENABLED
+        and request.endpoint not in {"login", "signup"}
+        and not session.get("authenticated")
+    ):
         if request.path.startswith("/api/"):
             return jsonify(error="Inicia sesión para continuar."), 401
         return redirect(url_for("login", next=request.full_path))
@@ -656,19 +664,82 @@ def login():
         next_url = url_for("index")
 
     error = None
+    status_code = 200
     if request.method == "POST":
-        supplied_password = request.form.get("password", "").encode("utf-8")
-        expected_password = APP_PASSWORD.encode("utf-8")
-        if hmac.compare_digest(supplied_password, expected_password):
-            session.clear()
-            session["authenticated"] = True
-            session["_csrf_token"] = secrets.token_urlsafe(32)
-            return redirect(next_url)
-        error = "La contraseña no es correcta."
+        email = request.form.get("email", "").strip()
+        password = request.form.get("password", "")
+        try:
+            auth_response = create_client(
+                SUPABASE_URL, SUPABASE_AUTH_KEY
+            ).auth.sign_in_with_password({"email": email, "password": password})
+        except AuthApiError:
+            error = "No se pudo iniciar sesión. Revisa tu correo y contraseña."
+            status_code = 401
+        except AuthRetryableError:
+            app.logger.exception("Supabase Auth no está disponible para iniciar sesión.")
+            error = "El servicio de acceso no está disponible. Intenta de nuevo."
+            status_code = 503
+        else:
+            if auth_response.user is None:
+                app.logger.error("Supabase Auth respondió sin un usuario.")
+                error = "No se pudo completar el inicio de sesión. Intenta de nuevo."
+                status_code = 502
+            else:
+                session.clear()
+                session["authenticated"] = True
+                session["user_id"] = auth_response.user.id
+                session["_csrf_token"] = secrets.token_urlsafe(32)
+                return redirect(next_url)
 
-    return render_template("login.html", error=error, next_url=next_url), (
-        401 if error else 200
-    )
+    return render_template("login.html", error=error, next_url=next_url), status_code
+
+
+@app.route("/signup", methods=["GET", "POST"])
+def signup():
+    if not AUTH_ENABLED:
+        return redirect(url_for("index"))
+    if session.get("authenticated"):
+        return redirect(url_for("index"))
+
+    error = None
+    message = None
+    status_code = 200
+    if request.method == "POST":
+        email = request.form.get("email", "").strip()
+        password = request.form.get("password", "")
+        if len(password) < 8:
+            error = "La contraseña debe tener al menos 8 caracteres."
+            status_code = 400
+        else:
+            try:
+                auth_response = create_client(
+                    SUPABASE_URL, SUPABASE_AUTH_KEY
+                ).auth.sign_up({"email": email, "password": password})
+            except AuthApiError:
+                error = "No se pudo crear la cuenta. Revisa el correo y vuelve a intentarlo."
+                status_code = 400
+            except AuthRetryableError:
+                app.logger.exception("Supabase Auth no está disponible para registrarse.")
+                error = "El servicio de registro no está disponible. Intenta de nuevo."
+                status_code = 503
+            else:
+                if auth_response.user is None:
+                    app.logger.error("Supabase Auth respondió sin un usuario al registrarse.")
+                    error = "No se pudo completar el registro. Intenta de nuevo."
+                    status_code = 502
+                elif auth_response.session is None:
+                    message = (
+                        "La cuenta fue creada. Revisa tu correo para confirmar la dirección; "
+                        "después podrás iniciar sesión."
+                    )
+                else:
+                    session.clear()
+                    session["authenticated"] = True
+                    session["user_id"] = auth_response.user.id
+                    session["_csrf_token"] = secrets.token_urlsafe(32)
+                    return redirect(url_for("index"))
+
+    return render_template("signup.html", error=error, message=message), status_code
 
 
 @app.post("/logout")

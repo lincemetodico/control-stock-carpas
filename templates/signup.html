@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#173b37">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Carpas">
+  <title>Crear cuenta · Inventario de carpas</title>
+  <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
+  <link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('static', filename='icons/icon-192.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <span class="brand-mark" aria-hidden="true">↗</span>
+    <p class="eyebrow">INVENTARIO DE CARPAS</p>
+    <h1>Crear cuenta</h1>
+    <p class="login-description">Regístrate con tu correo y elige una contraseña.</p>
+    <button class="button button-outline" type="button" data-install-app>Instalar app</button>
+    {% if error %}<p class="login-error" role="alert">{{ error }}</p>{% endif %}
+    {% if message %}<p class="login-description" role="status">{{ message }}</p>{% endif %}
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="field" for="email">Correo electrónico
+        <input id="email" name="email" type="email" autocomplete="email" required autofocus>
+      </label>
+      <label class="field" for="password">Contraseña
+        <input id="password" name="password" type="password" autocomplete="new-password" minlength="8" required>
+      </label>
+      <button class="button button-primary" type="submit">Crear cuenta</button>
+    </form>
+    <p class="login-description">¿Ya tienes cuenta? <a href="{{ url_for('login') }}">Iniciar sesión</a></p>
+  </main>
+  {% include "_install_dialog.html" %}
+  <script src="{{ url_for('static', filename='js/pwa.js') }}" defer></script>
+</body>
+</html>
